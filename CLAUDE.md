@@ -45,8 +45,8 @@ in a clean UI. Also a remote MCP connector for Claude.
 - **AI ("Wee Chef"):** on whenever an Anthropic, OpenAI or DeepSeek key is set (`src/llm.rs`, structured JSON output); parses pasted text, writes "Try next" blurbs and, about one day in three, one recipe idea not in the box. User-facing text always says "Wee Chef", never the provider (Claude and ChatGPT are only named for their MCP connectors). `SUGGESTIONS_AI=off` is the only opt-out (Try next only). Without a key, the heuristic parser and the plain algorithm are used
 - **Deploy:** `Dockerfile` (Astro build → Rust build → debian-slim runtime with Chromium). GitHub
   Actions build one GHCR image per master commit and deploy it to dev on Fly.io (`deploy/fly/`: `crumb-dev` and
-  `crumb-auth-dev`, hosted mode, SQLite on Fly volumes); the Promote workflow retags it for `stable` (still Railway
-  `production`). Forwarded headers are trusted only from the proxy `TRUSTED_PROXY` names (`config::Proxy`). The Linux desktop app (`desktop/linux`, Qt6/QML via cxx-qt, built in an
+  `crumb-auth-dev`, hosted mode, SQLite on Fly volumes); the Promote workflow retags it for `stable` (no
+  production app yet: it tags and releases only). Forwarded headers are trusted only from the proxy `TRUSTED_PROXY` names (`config::Proxy`). The Linux desktop app (`desktop/linux`, Qt6/QML via cxx-qt, built in an
   `archlinux:latest` container) rides the same version: each master push uploads a `crumb-desktop-linux-<version>`
   tarball artifact, and Promote attaches the tarball, its `.sha256` and an AUR `PKGBUILD` to the GitHub Release.
   See `docs/RELEASING.md`; versions come from conventional commit messages
@@ -147,8 +147,8 @@ web/src/
   WebP and caches in `img-cache/` beside the DB). A card photo morphs into the recipe hero
   (`web/src/lib/transitions-boot.js`, `data-photo` / `data-photo-hero`).
 - **Parallel builds:** `CRUMB_OUT_DIR=./dist-name bun run build` writes to its own folder (git-ignored).
-- **DB compatibility:** timestamps are unix seconds, JSON columns are text; the production DB on the
-  Railway volume must keep working.
+- **DB compatibility:** timestamps are unix seconds, JSON columns are text; databases on existing
+  volumes must keep working.
 - **Households:** handlers that touch recipes take `Scoped`, never `State<AppState>`: its `db` is the signed-in
   household's file (`households/{id}/recipes.db`, or the original database for household 1). Anything cached in
   memory or on disk per box must be keyed by `state.household`.
@@ -195,7 +195,7 @@ web/src/
   The frame has no cookie, so photos are signed, hour-long, one-photo-one-size links, `/img/s/{household}/{id}/{width}`
   (`images::signed_url`, HMAC with the session secret). Claude's results are unchanged. Test the widget in a browser with a stub host.
   **The package** (`plugin/chatgpt/`): `build.mjs` fills `plugin.json` and `mcp.json` for an origin passed on the command line and writes
-  the ZIP (`bun test plugin/chatgpt`); a `*.railway.app` or localhost origin only makes a `-dev` ZIP. `/connect` has a ChatGPT section
+  the ZIP (`bun test plugin/chatgpt`); a `*.fly.dev` or localhost origin only makes a `-dev` ZIP. `/connect` has a ChatGPT section
   (`/api/connector` also returns `chatgptUrl`). The README there lists what submitting still needs.
 - **Deduplication:** saving a URL that already exists returns the existing recipe (`isNew: false`).
 - **Trash:** `recipes::delete_recipes` moves recipes to `recipe_trash` (`src/trash.rs`): the whole row as JSON, its cookbooks

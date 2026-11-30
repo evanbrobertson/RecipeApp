@@ -119,12 +119,7 @@ function required(name: string) {
 
 if (import.meta.main) {
   const app = await createApp({
-    // On Railway, the service's own volume (like Crumb's recipes.db)
-    dbPath:
-      process.env.AUTH_DB_PATH ??
-      (process.env.RAILWAY_VOLUME_MOUNT_PATH
-        ? `${process.env.RAILWAY_VOLUME_MOUNT_PATH}/auth.db`
-        : "auth.db"),
+    dbPath: process.env.AUTH_DB_PATH ?? "auth.db",
     baseURL: required("SITE_URL").replace(/\/+$/, ""),
     secret: required("BETTER_AUTH_SECRET"),
     internalSecret: required("AUTH_INTERNAL_SECRET"),

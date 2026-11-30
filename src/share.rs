@@ -776,15 +776,13 @@ pub fn client_ip(req: &Request, proxy: Option<Proxy>) -> String {
     client_ip_from(req.headers(), peer, proxy)
 }
 
-/// Behind a proxy we trust: the header that proxy sets itself (Railway's `X-Real-IP`, Fly's
-/// `Fly-Client-IP`), else the last `X-Forwarded-For` entry (the one the proxy appended; earlier
+/// Behind a proxy we trust: the header that proxy sets itself (Fly's `Fly-Client-IP`), else the last `X-Forwarded-For` entry (the one the proxy appended; earlier
 /// ones are whatever the client sent, so trusting them would let anyone dodge the limit or get
 /// someone else blocked). Otherwise the connection's peer. "unknown" when there's neither (tests).
 pub fn client_ip_from(headers: &HeaderMap, peer: Option<IpAddr>, proxy: Option<Proxy>) -> String {
     let header = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
     let forwarded = proxy.and_then(|proxy| {
         let own = match proxy {
-            Proxy::Railway => "x-real-ip",
             Proxy::Fly => "fly-client-ip",
         };
         header(own)
@@ -1901,16 +1899,13 @@ mod tests {
             }
             h
         };
-        let railway = Some(Proxy::Railway);
         let fly = Some(Proxy::Fly);
         let spoofed = headers(&[("x-forwarded-for", "6.6.6.6, 203.0.113.7")]);
-        assert_eq!(client_ip_from(&spoofed, peer, railway), "203.0.113.7");
         assert_eq!(client_ip_from(&spoofed, peer, fly), "203.0.113.7");
         let both = headers(&[
             ("x-forwarded-for", "6.6.6.6, 203.0.113.7"),
             ("x-real-ip", "198.51.100.2"),
         ]);
-        assert_eq!(client_ip_from(&both, peer, railway), "198.51.100.2");
         // Fly never sets X-Real-IP: one there is the client's own, so it's not believed
         assert_eq!(client_ip_from(&both, peer, fly), "203.0.113.7");
         let on_fly = headers(&[
@@ -1919,9 +1914,11 @@ mod tests {
             ("fly-client-ip", "192.0.2.44"),
         ]);
         assert_eq!(client_ip_from(&on_fly, peer, fly), "192.0.2.44");
-        assert_eq!(client_ip_from(&on_fly, peer, railway), "198.51.100.2");
-        let junk = headers(&[("x-real-ip", "nope"), ("x-forwarded-for", "1.1.1.1, bad")]);
-        assert_eq!(client_ip_from(&junk, peer, railway), "10.0.0.9");
+        let junk = headers(&[
+            ("fly-client-ip", "nope"),
+            ("x-forwarded-for", "1.1.1.1, bad"),
+        ]);
+        assert_eq!(client_ip_from(&junk, peer, fly), "10.0.0.9");
         // Not behind a proxy: headers are ignored
         assert_eq!(client_ip_from(&on_fly, peer, None), "10.0.0.9");
         assert_eq!(client_ip_from(&HeaderMap::new(), None, fly), "unknown");

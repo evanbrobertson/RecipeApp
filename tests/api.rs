@@ -8850,9 +8850,6 @@ fn accounts_modes_refuse_to_start_without_a_fixed_address() {
     assert!(config.check().is_err());
     config.site_url = Some("https://recipes.example".into());
     assert!(config.check().is_ok());
-    config.site_url = None;
-    config.railway_domain = Some("app.up.railway.app".into());
-    assert!(config.check().is_ok());
 }
 
 /// A recipe as the extension reads it from a page: its JSON-LD inside a `@graph`.

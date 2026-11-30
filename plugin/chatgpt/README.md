@@ -7,13 +7,13 @@ is `mcp::Flavor::ChatGpt` and the shelf widget (`web/widget`); see CLAUDE.md.
 ## Build a package
 
 ```bash
-bun plugin/chatgpt/build.mjs --origin https://crumb-dev.up.railway.app      # a -dev ZIP
+bun plugin/chatgpt/build.mjs --origin https://crumb-dev.fly.dev      # a -dev ZIP
 bun plugin/chatgpt/build.mjs --origin https://<publish domain> --developer "<verified name>" --demo-url <video>
 bun test plugin/chatgpt
 ```
 
 The ZIP lands in `plugin/chatgpt/dist/`. The origin is never written in the templates: **the MCP origin of a published
-plugin can never change**, so a development origin (`*.railway.app`, localhost) only makes a `-dev` package, and any
+plugin can never change**, so a development origin (`*.fly.dev`, localhost) only makes a `-dev` package, and any
 other origin must be https with every placeholder filled and the listing inside OpenAI's limits.
 
 ## Try it in ChatGPT (developer mode)

@@ -8,7 +8,7 @@ const out = () => mkdtemp(join(tmpdir(), "crumb-plugin-"))
 
 test("a development origin makes a -dev package that unzips to the filled manifests", async () => {
   const { file, dev } = await build({
-    origin: "https://crumb-dev.up.railway.app/",
+    origin: "https://crumb-dev.fly.dev/",
     outDir: await out(),
   })
   expect(dev).toBe(true)
@@ -17,7 +17,7 @@ test("a development origin makes a -dev package that unzips to the filled manife
   for (const name of ["plugin.json", "mcp.json", "assets/logo.png", "assets/icon.svg"])
     expect(listing).toContain(name)
   const mcp = JSON.parse(Bun.spawnSync(["unzip", "-p", file, "mcp.json"]).stdout.toString())
-  expect(mcp.mcpServers.crumb.url).toBe("https://crumb-dev.up.railway.app/mcp/chatgpt")
+  expect(mcp.mcpServers.crumb.url).toBe("https://crumb-dev.fly.dev/mcp/chatgpt")
   const test = Bun.spawnSync(["unzip", "-t", file])
   expect(test.exitCode).toBe(0)
 })
@@ -76,7 +76,7 @@ test("the listing limits are checked", () => {
 })
 
 test("only the dev hosts count as development", () => {
-  expect(isDevOrigin("https://crumb-dev.up.railway.app")).toBe(true)
+  expect(isDevOrigin("https://crumb-dev.fly.dev")).toBe(true)
   expect(isDevOrigin("http://localhost:3000")).toBe(true)
   expect(isDevOrigin("https://crumb.example.org")).toBe(false)
   expect(fill({ a: ["{{X}}-{{Y}}"] }, { X: "1" })).toEqual({ a: ["1-{{Y}}"] })

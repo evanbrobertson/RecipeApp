@@ -9,29 +9,25 @@ use axum::http::HeaderMap;
 /// they are whatever the client sent, so they are ignored.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Proxy {
-    /// Railway: the client's address is `X-Real-IP`, else the last `X-Forwarded-For` hop.
-    Railway,
     /// Fly.io: the client's address is `Fly-Client-IP`, else the last `X-Forwarded-For` hop.
     /// Fly's proxy doesn't set `X-Real-IP`, so one there came from the client and is never read.
     Fly,
 }
 
 impl Proxy {
-    /// `TRUSTED_PROXY` (`railway`, `fly` or `none`); without it, the platform the server
-    /// runs on, from the variables Railway and Fly set themselves.
+    /// `TRUSTED_PROXY` (`fly` or `none`); without it, Fly when `FLY_APP_NAME` (set by Fly
+    /// itself) says the server runs there.
     fn from_env() -> Option<Self> {
         match env(&["TRUSTED_PROXY"])
             .map(|p| p.to_ascii_lowercase())
             .as_deref()
         {
-            Some("railway") => Some(Self::Railway),
             Some("fly") => Some(Self::Fly),
             Some("none") => None,
             Some(other) => {
-                tracing::warn!("Unknown TRUSTED_PROXY \"{other}\" (use railway, fly or none)");
+                tracing::warn!("Unknown TRUSTED_PROXY \"{other}\" (use fly or none)");
                 None
             }
-            None if env(&["RAILWAY_ENVIRONMENT"]).is_some() => Some(Self::Railway),
             None if env(&["FLY_APP_NAME"]).is_some() => Some(Self::Fly),
             None => None,
         }
@@ -208,7 +204,7 @@ pub struct Config {
     /// they serve recipes from `127.0.0.1`.
     pub scrape_allow_private: bool,
     /// Hosted: the auth service's internal URL (`AUTH_SERVICE_URL`), e.g.
-    /// `http://crumb-auth.railway.internal:3100`.
+    /// `http://crumb-auth-dev.internal:3100`.
     pub auth_service_url: Option<String>,
     /// Hosted: the secret shared with the auth service for its `/internal/*` endpoints
     /// (`AUTH_INTERNAL_SECRET`).
@@ -240,7 +236,6 @@ pub struct Config {
     /// What OpenAI asks to be served at `/.well-known/openai-apps-challenge` to verify the
     /// domain before a ChatGPT plugin is submitted.
     pub openai_apps_challenge: Option<String>,
-    pub railway_domain: Option<String>,
     /// The proxy whose forwarded headers are trusted (`TRUSTED_PROXY`, else detected).
     pub proxy: Option<Proxy>,
     pub web_dist: PathBuf,
@@ -310,7 +305,6 @@ impl Default for Config {
             typesafe: None,
             site_url: None,
             openai_apps_challenge: None,
-            railway_domain: None,
             proxy: None,
             web_dist: PathBuf::from("web/dist"),
             image_cache: None,
@@ -464,7 +458,6 @@ impl Config {
             typesafe: typesafe_from_env(),
             site_url: env(&["SITE_URL", "NUXT_PUBLIC_SITE_URL"]),
             openai_apps_challenge: env(&["OPENAI_APPS_CHALLENGE"]),
-            railway_domain: env(&["RAILWAY_PUBLIC_DOMAIN"]),
             proxy: Proxy::from_env(),
             web_dist: env(&["WEB_DIST"]).map(PathBuf::from).unwrap_or(d.web_dist),
             image_cache: Some(crate::db::image_cache_dir(&crate::db::database_path())),
@@ -509,9 +502,6 @@ impl Config {
         if let Some(url) = &self.site_url {
             return url.trim_end_matches('/').to_string();
         }
-        if let Some(domain) = &self.railway_domain {
-            return format!("https://{domain}");
-        }
         // Forwarded headers are whatever the client sent unless a proxy we trust sets them
         let first = |name: &str| {
             headers
@@ -529,10 +519,10 @@ impl Config {
         format!("{proto}://{host}")
     }
 
-    /// Whether the public address is fixed by configuration (`SITE_URL`, or Railway's domain)
-    /// rather than read from each request's headers.
+    /// Whether the public address is fixed by configuration (`SITE_URL`) rather than read from
+    /// each request's headers.
     pub fn origin_is_fixed(&self) -> bool {
-        self.site_url.is_some() || self.railway_domain.is_some()
+        self.site_url.is_some()
     }
 
     /// Refuses configurations that would put a forged `Host` into links people follow: with
