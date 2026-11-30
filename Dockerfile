@@ -67,13 +67,16 @@ RUN git clone --depth 1 --branch "$WHISPER_VERSION" https://github.com/ggml-org/
        -DGGML_NATIVE=OFF -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_SERVER=OFF -DWHISPER_SDL2=OFF \
     && cmake --build out --target whisper-cli -j "$(nproc)" \
     && install -D out/bin/whisper-cli /out/bin/whisper-cli
+# The last chmod makes everything readable by the unprivileged runtime user whatever the
+# builder's umask: --create-dirs follows it, and a 0750 models/ turns whisper off
 RUN curl -fsSL -o /out/models/ggml-$WHISPER_MODEL.bin --create-dirs \
        "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-$WHISPER_MODEL.bin" \
     && echo "$WHISPER_MODEL_SHA1  /out/models/ggml-$WHISPER_MODEL.bin" | sha1sum -c - \
     && curl -fsSL -o /out/bin/yt-dlp \
        "https://github.com/yt-dlp/yt-dlp/releases/download/$YT_DLP_VERSION/yt-dlp_linux" \
     && echo "$YT_DLP_SHA256  /out/bin/yt-dlp" | sha256sum -c - \
-    && chmod 755 /out/bin/yt-dlp
+    && chmod 755 /out/bin/yt-dlp \
+    && chmod -R a+rX /out
 
 # ---- Run ----
 FROM debian:bookworm-slim
@@ -118,10 +121,16 @@ COPY --from=web /web/dist /app/web
 # root. The entrypoint starts as root only to hand a volume that's still root-owned to `crumb`,
 # then drops privileges (scripts/docker-entrypoint.sh). /app/.data is the default data directory.
 RUN useradd --system --uid 10001 --create-home --home-dir /home/crumb --shell /usr/sbin/nologin crumb \
-    && mkdir -p /app/.data && chown crumb:crumb /app/.data
+    && mkdir -p /app/.data && chown crumb:crumb /app/.data \
+    && if [ "$WITH_VIDEO" = "true" ]; then \
+      setpriv --reuid=crumb --regid=crumb --clear-groups sh -c 'test -r "$WHISPER_MODEL"' \
+      || { echo "the crumb user can't read $WHISPER_MODEL" >&2; exit 1; }; \
+    fi
 COPY scripts/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 ENV HOME=/home/crumb
 EXPOSE 3000
-# tini as PID 1 reaps Chromium's orphaned helper processes
+# tini reaps Chromium's orphaned helper processes: as PID 1, or as a subreaper where the
+# platform's own init is PID 1 (Fly.io)
+ENV TINI_SUBREAPER=1
 ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/docker-entrypoint.sh"]
 CMD ["crumb"]
