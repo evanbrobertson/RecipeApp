@@ -1,7 +1,7 @@
 #!/bin/sh
 # Starts Crumb as the unprivileged `crumb` user.
 #
-# Volumes (Railway's included) are mounted owned by root, and volumes created before the image
+# Volumes (Fly's included) are mounted owned by root, and volumes created before the image
 # stopped running as root hold root-owned files. So the container starts as root just long enough
 # to hand the data directory to `crumb` (once: it skips a directory that is already owned by it),
 # then drops privileges for good. Set CRUMB_RUN_AS_ROOT=1 to skip all of it and stay root.
@@ -13,8 +13,6 @@ fi
 
 if [ -n "${DATABASE_PATH:-}" ]; then
   data_dir=$(dirname "$DATABASE_PATH")
-elif [ -n "${RAILWAY_VOLUME_MOUNT_PATH:-}" ]; then
-  data_dir=$RAILWAY_VOLUME_MOUNT_PATH
 else
   data_dir=/app/.data
 fi

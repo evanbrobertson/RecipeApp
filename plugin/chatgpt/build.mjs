@@ -4,7 +4,7 @@
  *   bun plugin/chatgpt/build.mjs --origin https://crumb.example.com --developer "Name" --demo-url https://...
  *
  * The MCP origin can never change once a plugin is published, so it is always passed in, never
- * written in the templates. A development origin (a *.railway.app address or localhost) makes a
+ * written in the templates. A development origin (a *.fly.dev address or localhost) makes a
  * `-dev` ZIP that the script refuses to treat as submittable. For anything else, every
  * placeholder must be filled and the listing must meet OpenAI's limits.
  */
@@ -24,7 +24,7 @@ const ASSETS = {
 
 export function isDevOrigin(origin) {
   const host = new URL(origin).hostname
-  return host === "localhost" || host === "127.0.0.1" || host.endsWith(".railway.app")
+  return host === "localhost" || host === "127.0.0.1" || host.endsWith(".fly.dev")
 }
 
 /** Replaces `{{NAME}}` in every string of a parsed JSON value. */

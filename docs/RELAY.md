@@ -112,7 +112,7 @@ Publishing the port on the Tailscale address (`-p 100.101.102.103:8787:8787`) is
 
 ## Tell the server about it
 
-On the Crumb server (Railway variables):
+On the Crumb server (Fly secrets):
 
 | Variable | Value |
 | --- | --- |
@@ -124,18 +124,18 @@ The server tries the relays in turn, starting from a different one each time, ea
 
 ## The server reaching your tailnet
 
-The server has to be on the tailnet to reach `100.x` addresses. Railway containers can't run a VPN, but Tailscale can run **in userspace** and offer a SOCKS5 proxy. What follows is the plausible route; it has not been tried on Railway.
+The server has to be on the tailnet to reach `100.x` addresses. Tailscale can run **in userspace** and offer a SOCKS5 proxy. What follows is the plausible route; it has not been tried on Fly.io.
 
-**Recommended: a Tailscale service beside the server, no change to Crumb's image.** Add a second Railway service in the same project from the image `tailscale/tailscale:stable` with:
+**Recommended: a Tailscale app beside the server, no change to Crumb's image.** Make a second Fly app (for example `crumb-tailscale`) from the image `tailscale/tailscale:stable`, with no public service, and these settings:
 
 | Variable | Value |
 | --- | --- |
-| `TS_AUTHKEY` | An [auth key](https://login.tailscale.com/admin/settings/keys): reusable, ephemeral, tagged (e.g. `tag:crumb-server`) |
+| `TS_AUTHKEY` | An [auth key](https://login.tailscale.com/admin/settings/keys): reusable, ephemeral, tagged (e.g. `tag:crumb-server`); a Fly secret |
 | `TS_HOSTNAME` | `crumb-server` |
 | `TS_USERSPACE` | `true` |
-| `TS_SOCKS5_SERVER` | `:1055` |
+| `TS_SOCKS5_SERVER` | `[::]:1055` |
 
-Then, on the Crumb service, `SCRAPE_RELAY_PROXY=socks5h://<that service's name>.railway.internal:1055`. (`socks5h` lets Tailscale resolve MagicDNS names such as `pi1.your-tailnet.ts.net`; with plain `100.x` addresses either works.) Only relay traffic uses the proxy; every other request the server makes goes out directly. Railway's private network is only reachable from your own project's services, and the proxy has no password, so allow that tag only what it needs in Tailscale's access controls (port 8787 on the relays).
+Then, on Crumb's app, `SCRAPE_RELAY_PROXY=socks5h://crumb-tailscale.internal:1055`. (`socks5h` lets Tailscale resolve MagicDNS names such as `pi1.your-tailnet.ts.net`; with plain `100.x` addresses either works.) Only relay traffic uses the proxy; every other request the server makes goes out directly. Fly's private network is only reachable from your own organization's apps, and the proxy has no password, so allow that tag only what it needs in Tailscale's access controls (port 8787 on the relays).
 
 **Follow-up if that proves awkward:** run `tailscaled` in the Crumb image itself (install it, start it with `--tun=userspace-networking --socks5-server=localhost:1055 --state=mem:` before the server, from an entrypoint script, with `TS_AUTHKEY` as a secret) and point `SCRAPE_RELAY_PROXY` at `socks5h://localhost:1055`. That changes the Dockerfile and the process model, so it's left out of the relay's first version.
 
@@ -178,7 +178,7 @@ video import ── /video/meta  ─► relay (yt-dlp)                 ─► de
 blocked page ── /render      ─► relay (headless Chromium)        ─► the page, read on the server
 ```
 
-Nothing changes on the server: it asks each relay's `/health` what it can do (every ten minutes) and hands the work to one that can. A relay that's busy (one heavy job at a time by default) answers 429 and the server does the work itself, as it does when no relay can. Chromium on the server is then only a fallback, which also sidesteps hosts like Railway where Chromium can't start with its sandbox.
+Nothing changes on the server: it asks each relay's `/health` what it can do (every ten minutes) and hands the work to one that can. A relay that's busy (one heavy job at a time by default) answers 429 and the server does the work itself, as it does when no relay can. Chromium on the server is then only a fallback, which also sidesteps hosts where Chromium can't start with its sandbox.
 
 **What the relay will run:** Chromium only goes through the relay's own proxy, which refuses private addresses (your router, the tailnet, `localhost`) for everything the page does, as on the server. `yt-dlp` is only given TikTok, Instagram and YouTube links. Pages of sites whose terms forbid automated fetching (`data/site-terms.toml`) are refused by every check the relay makes, redirects and Chromium included. A render counts against the same per-site and per-minute limits as a fetch.
 

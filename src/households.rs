@@ -2,8 +2,7 @@
 //!
 //! Each household's recipes live in a SQLite file of their own, with the schema in
 //! [`crate::db`] unchanged, so no query can reach another household's box. The home
-//! household ([`HOME`]) is the database Crumb has always used (`DATABASE_PATH`, or the
-//! Railway volume): with one password (`AUTH_MODE=password`, the default) it is the only
+//! household ([`HOME`]) is the database Crumb has always used (`DATABASE_PATH`): with one password (`AUTH_MODE=password`, the default) it is the only
 //! one. Other households live beside it in `households/{id}/recipes.db`.
 //!
 //! What a household keeps in memory beside its file (its time zone, the cached Try next

@@ -100,7 +100,7 @@ RUN if [ "$WITH_VIDEO" = "true" ]; then \
       && whisper-cli --help > /dev/null 2>&1 && yt-dlp --version && ffmpeg -hide_banner -version | head -1; \
     else rm -rf /opt/video; fi
 
-# Railway injects PORT at runtime; 3000 is the local default
+# 3000 unless the platform sets PORT
 ENV HOST=0.0.0.0 \
     PORT=3000 \
     WEB_DIST=/app/web \

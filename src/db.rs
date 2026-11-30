@@ -16,14 +16,11 @@ impl Db {
     }
 }
 
-/// Resolves the SQLite file location. On Railway, attach a volume and the file
-/// lands on it automatically via RAILWAY_VOLUME_MOUNT_PATH.
+/// Resolves the SQLite file location: `DATABASE_PATH` (on a persistent volume in a
+/// deployment), else `.data/recipes.db`.
 pub fn database_path() -> PathBuf {
     if let Some(p) = env_nonempty("DATABASE_PATH") {
         return PathBuf::from(p);
-    }
-    if let Some(dir) = env_nonempty("RAILWAY_VOLUME_MOUNT_PATH") {
-        return Path::new(&dir).join("recipes.db");
     }
     PathBuf::from(".data/recipes.db")
 }
@@ -381,14 +378,6 @@ pub fn wipe_box(conn: &mut Connection) -> rusqlite::Result<()> {
 }
 
 pub fn open(path: &Path) -> anyhow_like::Result<Db> {
-    if std::env::var_os("RAILWAY_ENVIRONMENT").is_some()
-        && env_nonempty("RAILWAY_VOLUME_MOUNT_PATH").is_none()
-        && env_nonempty("DATABASE_PATH").is_none()
-    {
-        tracing::warn!(
-            "No Railway volume attached: recipes will be lost on every deploy. Add a volume to this service."
-        );
-    }
     if let Some(dir) = path.parent()
         && !dir.as_os_str().is_empty()
     {

@@ -1,6 +1,6 @@
 # Releasing
 
-Crumb ships as one Docker image per commit on `master`. The image is built once, tested in **dev** (the Fly.io apps `crumb-dev` and `crumb-auth-dev`), and then promoted to **stable** (Railway `production`) by retagging it. Nothing is rebuilt on the way, so stable runs the exact bytes you tried in dev.
+Crumb ships as one Docker image per commit on `master`. The image is built once, tested in **dev** (the Fly.io apps `crumb-dev` and `crumb-auth-dev`), and then promoted to **stable** by retagging it. There is no production app yet, so a promotion tags and releases but deploys nothing. Nothing is rebuilt on the way, so stable runs the exact bytes you tried in dev.
 
 ```
 pull request ──► PR workflow: checks (+ Docker build if build inputs changed)
@@ -18,7 +18,7 @@ master push ──► Main workflow
 you test dev, then run Promote (channel: stable)
       ▼
 Promote ──► retag sha-abc1234 as :stable and :3.1.0, tag v3.1.0 + GitHub Release,
-            move release/stable, finalize the Sentry release, railway redeploy (production)
+            move release/stable, finalize the Sentry release
 ```
 
 ## Workflows
@@ -51,9 +51,9 @@ Git tags are the source of truth. `scripts/release/version.sh` reads the convent
 
 The `-main.<run>` version is the build's identity everywhere: it is the image label `org.opencontainers.image.version`, `SENTRY_RELEASE` inside the image, and the release name in Sentry. The GitHub Release and git tag `vX.Y.Z` say which build they are.
 
-**Rollback:** run Promote with the `sha` of an older commit that already has a stable tag. The tag and release are reused, and `:stable` and Railway move back to that image. A commit older than the newest stable tag that was never released is refused.
+**Rollback:** run Promote with the `sha` of an older commit that already has a stable tag. The tag and release are reused, and `:stable` moves back to that image. A commit older than the newest stable tag that was never released is refused.
 
-**Beta** exists as a channel (tag `vX.Y.Z-beta.N`, a GitHub pre-release, image tag `:beta`, branch `release/beta`). It deploys only once a `beta` GitHub environment with a `RAILWAY_TOKEN` exists; until then it only tags.
+**Beta** exists as a channel (tag `vX.Y.Z-beta.N`, a GitHub pre-release, image tag `:beta`, branch `release/beta`). Like stable, it only tags and releases.
 
 ## Android
 
@@ -87,11 +87,11 @@ Environment secrets and variables (Settings → Environments). The workflows use
 | Environment | Secrets | Variables | Variable `APP_URL` (optional) |
 | --- | --- | --- | --- |
 | `dev` | `FLY_API_TOKEN` and `FLY_AUTH_API_TOKEN`: a Fly deploy token for each app (`fly tokens create deploy -a crumb-dev`, and `-a crumb-auth-dev`) | `FLY_APP` (default `crumb-dev`), `FLY_AUTH_APP` (default `crumb-auth-dev`) | dev URL, shown on the deployment |
-| `stable` | `RAILWAY_TOKEN`: Railway project token for the `production` environment | `RAILWAY_ENVIRONMENT` (default `production`) | the app's URL |
+| `stable` | none yet | none yet | the app's URL, once there is one |
 
 Dev deploys the exact images Main built (`flyctl deploy --image …:sha-<short>`) with `deploy/fly/auth.toml` and `deploy/fly/crumb.toml`; the Fly apps are set up as in [DEPLOY.md](../DEPLOY.md#flyio).
 
-`RAILWAY_SERVICE` (variable, default `RecipeApp`) overrides the service name. The hosted edition's auth service (`auth/`) is built beside it as `ghcr.io/evanbrobertson/recipeapp-auth`, with the same tags, moved and promoted together; set `RAILWAY_AUTH_SERVICE` (variable) to its Railway service name and CI redeploys it before the app. Unset, only the image is built. `GITHUB_TOKEN` pushes images to GHCR; nothing else is needed for that. The Sentry org and project (`team-evan` / `crumb-recipes`) and the image name are set at the top of `main.yml` and `promote.yml`.
+The hosted edition's auth service (`auth/`) is built beside it as `ghcr.io/evanbrobertson/recipeapp-auth`, with the same tags, moved and promoted together, and deployed before the app. `GITHUB_TOKEN` pushes images to GHCR; nothing else is needed for that. The Sentry org and project (`team-evan` / `crumb-recipes`) and the image name are set at the top of `main.yml` and `promote.yml`.
 
 ## One-time setup
 
@@ -106,7 +106,6 @@ gh api -X PUT repos/evanbrobertson/RecipeApp/environments/stable
 gh secret set SENTRY_AUTH_TOKEN --repo evanbrobertson/RecipeApp
 fly tokens create deploy -a crumb-dev | gh secret set FLY_API_TOKEN --repo evanbrobertson/RecipeApp --env dev
 fly tokens create deploy -a crumb-auth-dev | gh secret set FLY_AUTH_API_TOKEN --repo evanbrobertson/RecipeApp --env dev
-gh secret set RAILWAY_TOKEN --repo evanbrobertson/RecipeApp --env stable
 gh secret set RELEASE_TOKEN --repo evanbrobertson/RecipeApp   # optional, see above
 
 # Optional variables
@@ -114,75 +113,16 @@ gh variable set APP_URL --repo evanbrobertson/RecipeApp --env dev --body https:/
 gh variable set APP_URL --repo evanbrobertson/RecipeApp --env stable --body https://<prod-domain>
 ```
 
-After the first Main run, open the `recipeapp` package (github.com/evanbrobertson?tab=packages → recipeapp → Package settings) and check that it is linked to the repository and **public**, so Fly and Railway can pull it without credentials. Change it with **Change visibility → Public** if needed.
+After the first Main run, open the `recipeapp` package (github.com/evanbrobertson?tab=packages → recipeapp → Package settings) and check that it is linked to the repository and **public**, so Fly can pull it without credentials. Change it with **Change visibility → Public** if needed.
 
 For Sentry to list the commits in each release, install the GitHub integration in Sentry (Settings → Integrations → GitHub) and add this repository. Without it, the release is still created and the commit step logs a warning.
-
-### Railway
-
-Railway project tokens are scoped to one environment. Create one per environment in the dashboard: Project **Recipes** → Settings → Tokens → pick the environment (`dev`, then `production`). Only production still runs on Railway, so only its token is used; dev moved to Fly.io, and the dev steps below are kept until production moves too.
-
-Run these once with the Railway CLI (logged in with your account; `railway link --project Recipes` in the repo first, or add `--project <id>` to each command). Do the dev environment first and confirm it works before switching production.
-
-```bash
-# 1. A dev environment copied from production (variables and service settings)
-railway environment new dev --duplicate production
-
-# 2. Dev's own volume and settings. A duplicated environment gets its own, empty volume;
-#    check, and add one if it is missing:
-railway volume list --environment dev
-railway volume add --mount-path /data --service RecipeApp --environment dev   # only if missing
-
-# 3. Dev variables: its own name in Sentry, and its own domain
-railway variable set SENTRY_ENVIRONMENT=dev --service RecipeApp --environment dev
-railway variable delete SITE_URL --service RecipeApp --environment dev   # if production sets a custom domain
-railway domain --service RecipeApp --environment dev                     # generate a dev domain
-
-# 4. Serve dev from the image, sleeping when idle. With an image source railway.json is not
-#    read, so set the health check here too.
-railway environment edit --environment dev \
-  --service-config RecipeApp source.image ghcr.io/evanbrobertson/recipeapp:main \
-  --service-config RecipeApp deploy.sleepApplication true \
-  --service-config RecipeApp deploy.healthcheckPath /api/health \
-  --service-config RecipeApp deploy.healthcheckTimeout 60 \
-  --service-config RecipeApp deploy.restartPolicyType ON_FAILURE \
-  --message "Serve dev from GHCR :main"
-
-# 5. Sentry for both environments (DSNs are public; the browser gets it from the server)
-railway variable set SENTRY_DSN=https://5673198da635c1da800169122b8ec4c4@o4508773394153472.ingest.us.sentry.io/4512148583481344 \
-  --service RecipeApp --environment dev
-railway variable set SENTRY_DSN=https://5673198da635c1da800169122b8ec4c4@o4508773394153472.ingest.us.sentry.io/4512148583481344 \
-  SENTRY_ENVIRONMENT=stable --service RecipeApp --environment production --skip-deploys
-
-# 6. After a Promote to stable has tagged :stable at least once, switch production from the
-#    GitHub repo (which auto-deploys every push) to the image. Promote the current master
-#    first so :stable exists, then:
-railway environment edit --environment production \
-  --service-config RecipeApp source.image ghcr.io/evanbrobertson/recipeapp:stable \
-  --service-config RecipeApp deploy.healthcheckPath /api/health \
-  --service-config RecipeApp deploy.healthcheckTimeout 60 \
-  --service-config RecipeApp deploy.restartPolicyType ON_FAILURE \
-  --message "Serve production from GHCR :stable"
-
-# Check what each environment now runs
-railway environment config --environment dev --json
-railway environment config --environment production --json
-```
-
-If step 4 or 6 leaves the GitHub repo connected as well (the config shows `source.repo`), disconnect it for that environment in the dashboard (service → Settings → Source → Disconnect). Otherwise pushes to `master` still deploy to production directly. The production volume at `/data` and its database stay as they are.
-
-Order for the first rollout: merge this change (it still auto-deploys production from the repo), check that Main builds and deploys dev, run **Promote → stable** once so `:stable` and `v3.0.0` exist, then do step 6.
-
-### How CI deploys
-
-CI calls `railway redeploy --from-source --service RecipeApp --environment <env> --yes` from the pinned `ghcr.io/railwayapp/cli` image, with that environment's project token. For an image-sourced service, `--from-source` makes Railway pull the configured tag (`:main` or `:stable`) again, which the workflow has just moved to the new image. If you would rather pin each deploy to an exact image, the same token can run `railway environment edit --environment <env> --service-config RecipeApp source.image ghcr.io/evanbrobertson/recipeapp:sha-<short>` instead.
 
 ## Day to day
 
 1. Open a PR with conventional commit messages (`feat:`, `fix:`, `feat!:` ...). Checks must pass.
 2. Merge. Main builds the image and deploys it to dev (about 10 minutes with a warm cache).
 3. Try it on dev. Errors show up in Sentry under environment `dev` and release `X.Y.Z-main.N`.
-4. Actions → **Promote** → channel `stable` → Run. It creates `vX.Y.Z` and a GitHub Release, and production redeploys.
+4. Actions → **Promote** → channel `stable` → Run. It creates `vX.Y.Z` and a GitHub Release.
 
 ## Sentry
 
