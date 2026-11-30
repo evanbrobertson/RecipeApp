@@ -8805,7 +8805,7 @@ async fn app_pages_carry_a_csp_that_allows_only_their_own_scripts() {
 
 #[tokio::test]
 async fn hsts_is_sent_over_https_only() {
-    let t = TestApp::with_config(|c| c.trust_proxy_headers = true);
+    let t = TestApp::with_config(|c| c.proxy = Some(crumb::config::Proxy::Fly));
     let (_, headers, _) = t
         .send(
             Request::builder()
@@ -8833,7 +8833,7 @@ fn the_public_origin_ignores_forwarded_headers_unless_a_proxy_is_trusted() {
     headers.insert("x-forwarded-proto", "https".parse().unwrap());
     let mut config = Config::default();
     assert_eq!(config.public_origin(&headers), "http://real.example");
-    config.trust_proxy_headers = true;
+    config.proxy = Some(crumb::config::Proxy::Fly);
     assert_eq!(config.public_origin(&headers), "https://evil.example");
     config.site_url = Some("https://fixed.example/".into());
     assert_eq!(config.public_origin(&headers), "https://fixed.example");

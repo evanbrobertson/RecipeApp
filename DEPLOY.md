@@ -1,14 +1,50 @@
-# Deploying to Railway
+# Deploying
 
-Crumb is a single Rust binary serving a static Astro frontend and an SQLite file, so it needs one Railway service and one volume.
-The repo includes a `Dockerfile` and `railway.json` (health check on `/api/health`).
+Crumb is a single Rust binary serving a static Astro frontend and SQLite files, so it needs one machine and one persistent volume. It runs on Fly.io (dev, below) or Railway (production, after it).
+
+## Fly.io
+
+Each app is one Fly Machine with a Fly volume. The hosted edition has two apps, set up by `deploy/fly/crumb.toml` and `deploy/fly/auth.toml`:
+
+| App | What it runs | Address |
+| --- | --- | --- |
+| `crumb-dev` | Crumb, `AUTH_MODE=hosted`, data on `/data` | `https://crumb-dev.fly.dev` |
+| `crumb-auth-dev` | the auth service (`auth/`), `auth.db` on `/data` | `crumb-auth-dev.internal:3100`, private network only: no `[http_service]`, so no public IP |
+
+SQLite allows one machine: never scale either app beyond one. Dev stops when idle and starts on the next request; the auth app always runs. Fly sets `FLY_APP_NAME`, so Crumb trusts `Fly-Client-IP` and `X-Forwarded-Proto` from Fly's proxy (`TRUSTED_PROXY=fly` says so explicitly). Fly takes a daily snapshot of each volume and keeps 5.
+
+### First deploy
+
+```bash
+fly apps create crumb-dev
+fly apps create crumb-auth-dev
+fly volumes create crumb_data -a crumb-dev -r iad -s 3
+fly volumes create auth_data -a crumb-auth-dev -r iad -s 1
+
+# The secret shared by both apps, and the auth service's own
+secret=$(openssl rand -base64 32)
+fly secrets set --stage -a crumb-auth-dev AUTH_INTERNAL_SECRET="$secret" BETTER_AUTH_SECRET="$(openssl rand -base64 32)"
+fly secrets set --stage -a crumb-dev AUTH_INTERNAL_SECRET="$secret"
+# Optional, on crumb-dev: ANTHROPIC_API_KEY (or OPENAI_/DEEPSEEK_), TYPESAFE_API_KEY, SENTRY_DSN,
+# TERMS_ISSUES_TOKEN, HOSTED_HOME_OWNER. On crumb-auth-dev: EMAIL_FROM and SES_*, GOOGLE_*, APPLE_*
+
+# The auth service first. --image deploys an image Main built; without it, Fly builds the Dockerfile
+fly deploy auth -c deploy/fly/auth.toml --image ghcr.io/evanbrobertson/recipeapp-auth:main --ha=false
+fly deploy . -c deploy/fly/crumb.toml --image ghcr.io/evanbrobertson/recipeapp:main --ha=false
+```
+
+After that, every master push deploys both apps (see [docs/RELEASING.md](./docs/RELEASING.md)). A different domain needs `fly certs add -a crumb-dev <domain>`, the DNS records it names, and `SITE_URL` set to it in both TOML files. Passkeys belong to that domain.
+
+## Railway
+
+The repo includes `railway.json` (health check on `/api/health`).
 
 These steps deploy straight from the GitHub repo, which is the simplest setup for your own copy. The hosted
 Crumb instead runs prebuilt images from GHCR, with a dev environment and a manual promotion to production:
 see [docs/RELEASING.md](./docs/RELEASING.md). With an image source, `railway.json` is not read, so its health
 check is set on the service instead.
 
-## 1. Create the service
+### 1. Create the service
 
 - **Dashboard:** New Project → Deploy from GitHub repo → pick this repo.
 - **CLI:**
@@ -22,13 +58,13 @@ check is set on the service instead.
 
 Railway detects `railway.json` and builds with the Dockerfile.
 
-## 2. Attach a volume (required)
+### 2. Attach a volume (required)
 
 Railway's filesystem is wiped on every deploy. Add a volume to the service (right-click the service →
 **Attach volume**, or `railway volume add`). Any mount path works (for example `/data`): the app reads
 `RAILWAY_VOLUME_MOUNT_PATH` and stores `recipes.db` there. If no volume is attached, the logs show a warning.
 
-## 3. Set variables
+### 3. Set variables
 
 | Variable                 | Value                                                                 |
 | ------------------------ | --------------------------------------------------------------------- |
@@ -43,11 +79,11 @@ The older `NUXT_APP_PASSWORD`, `NUXT_ANTHROPIC_API_KEY`, `NUXT_ANTHROPIC_MODEL` 
 railway variables --set APP_PASSWORD='something-long-and-random'
 ```
 
-## 4. Generate a domain
+### 4. Generate a domain
 
 Service → Settings → Networking → **Generate Domain**. The app listens on Railway's `PORT` automatically.
 
-## 5. Connect Claude
+### 5. Connect Claude
 
 Open `https://<your-domain>/connect`, copy the connector URL (`https://<your-domain>/mcp`) and add it in
 Claude under **Settings → Connectors → Add custom connector**. Approve with your app password.

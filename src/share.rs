@@ -42,6 +42,7 @@ use serde_json::{Map, Value, json};
 use sha2::Digest;
 
 use crate::AppState;
+use crate::config::Proxy;
 use crate::error::{AppError, AppResult};
 use crate::images::{self, Caching, Variant};
 use crate::importers::ImportedRecipe;
@@ -496,7 +497,7 @@ fn share_state(state: &AppState, token: &str) -> AppState {
 
 /// Looks a token up for a public request, counting misses against the client's address.
 fn find(state: &AppState, req: &Request, token: &str) -> Result<Found, Box<Response>> {
-    let ip = client_ip(req, state.config.trust_proxy_headers);
+    let ip = client_ip(req, state.config.proxy);
     if state.share_misses.blocked(&ip) {
         return Err(Box::new(too_many()));
     }
@@ -611,7 +612,7 @@ async fn file(
         .and_then(|q| serde_urlencoded::from_str::<HashMap<String, String>>(q).ok())
         .and_then(|q| q.get("v").cloned());
     // Nothing of the request is held across an await (its body isn't Sync)
-    let ip = client_ip(&req, state.config.trust_proxy_headers);
+    let ip = client_ip(&req, state.config.proxy);
     let origin = state.config.public_origin(req.headers());
     drop(req);
     match found {
@@ -767,31 +768,33 @@ fn cover(list: &[RecipeSummary]) -> Option<&RecipeSummary> {
 // ─── Who's asking ───────────────────────────────────────────────────────────
 
 /// The client's address for the miss limit (see [`client_ip_from`]).
-pub fn client_ip(req: &Request, trust_proxy_headers: bool) -> String {
+pub fn client_ip(req: &Request, proxy: Option<Proxy>) -> String {
     let peer = req
         .extensions()
         .get::<ConnectInfo<SocketAddr>>()
         .map(|c| c.0.ip());
-    client_ip_from(req.headers(), peer, trust_proxy_headers)
+    client_ip_from(req.headers(), peer, proxy)
 }
 
-/// Behind Railway's proxy: `X-Real-IP`, which the proxy sets itself, else the last
-/// `X-Forwarded-For` entry (the one the proxy appended; earlier ones are whatever the client
-/// sent, so trusting them would let anyone dodge the limit or get someone else blocked).
-/// Otherwise the connection's peer. "unknown" when there's neither (tests).
-pub fn client_ip_from(headers: &HeaderMap, peer: Option<IpAddr>, trust_proxy: bool) -> String {
+/// Behind a proxy we trust: the header that proxy sets itself (Railway's `X-Real-IP`, Fly's
+/// `Fly-Client-IP`), else the last `X-Forwarded-For` entry (the one the proxy appended; earlier
+/// ones are whatever the client sent, so trusting them would let anyone dodge the limit or get
+/// someone else blocked). Otherwise the connection's peer. "unknown" when there's neither (tests).
+pub fn client_ip_from(headers: &HeaderMap, peer: Option<IpAddr>, proxy: Option<Proxy>) -> String {
     let header = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
-    let forwarded = trust_proxy
-        .then(|| {
-            header("x-real-ip")
-                .and_then(|v| v.trim().parse::<IpAddr>().ok())
-                .or_else(|| {
-                    header("x-forwarded-for")
-                        .and_then(|v| v.rsplit(',').next())
-                        .and_then(|v| v.trim().parse::<IpAddr>().ok())
-                })
-        })
-        .flatten();
+    let forwarded = proxy.and_then(|proxy| {
+        let own = match proxy {
+            Proxy::Railway => "x-real-ip",
+            Proxy::Fly => "fly-client-ip",
+        };
+        header(own)
+            .and_then(|v| v.trim().parse::<IpAddr>().ok())
+            .or_else(|| {
+                header("x-forwarded-for")
+                    .and_then(|v| v.rsplit(',').next())
+                    .and_then(|v| v.trim().parse::<IpAddr>().ok())
+            })
+    });
     forwarded
         .or(peer)
         .map(|ip| ip.to_string())
@@ -1898,18 +1901,30 @@ mod tests {
             }
             h
         };
+        let railway = Some(Proxy::Railway);
+        let fly = Some(Proxy::Fly);
         let spoofed = headers(&[("x-forwarded-for", "6.6.6.6, 203.0.113.7")]);
-        assert_eq!(client_ip_from(&spoofed, peer, true), "203.0.113.7");
+        assert_eq!(client_ip_from(&spoofed, peer, railway), "203.0.113.7");
+        assert_eq!(client_ip_from(&spoofed, peer, fly), "203.0.113.7");
         let both = headers(&[
             ("x-forwarded-for", "6.6.6.6, 203.0.113.7"),
             ("x-real-ip", "198.51.100.2"),
         ]);
-        assert_eq!(client_ip_from(&both, peer, true), "198.51.100.2");
+        assert_eq!(client_ip_from(&both, peer, railway), "198.51.100.2");
+        // Fly never sets X-Real-IP: one there is the client's own, so it's not believed
+        assert_eq!(client_ip_from(&both, peer, fly), "203.0.113.7");
+        let on_fly = headers(&[
+            ("x-forwarded-for", "6.6.6.6, 203.0.113.7"),
+            ("x-real-ip", "198.51.100.2"),
+            ("fly-client-ip", "192.0.2.44"),
+        ]);
+        assert_eq!(client_ip_from(&on_fly, peer, fly), "192.0.2.44");
+        assert_eq!(client_ip_from(&on_fly, peer, railway), "198.51.100.2");
         let junk = headers(&[("x-real-ip", "nope"), ("x-forwarded-for", "1.1.1.1, bad")]);
-        assert_eq!(client_ip_from(&junk, peer, true), "10.0.0.9");
-        // Not behind the proxy: headers are ignored
-        assert_eq!(client_ip_from(&both, peer, false), "10.0.0.9");
-        assert_eq!(client_ip_from(&HeaderMap::new(), None, true), "unknown");
+        assert_eq!(client_ip_from(&junk, peer, railway), "10.0.0.9");
+        // Not behind a proxy: headers are ignored
+        assert_eq!(client_ip_from(&on_fly, peer, None), "10.0.0.9");
+        assert_eq!(client_ip_from(&HeaderMap::new(), None, fly), "unknown");
     }
 
     #[test]

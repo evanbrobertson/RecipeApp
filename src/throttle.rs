@@ -24,7 +24,7 @@ pub async fn client_ip_layer(
     mut req: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> axum::response::Response {
-    let ip = crate::share::client_ip(&req, state.config.trust_proxy_headers);
+    let ip = crate::share::client_ip(&req, state.config.proxy);
     req.extensions_mut().insert(ClientIp(ip));
     next.run(req).await
 }

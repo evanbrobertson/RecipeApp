@@ -325,7 +325,7 @@ With accounts or the hosted edition, set these to offer **Continue with Google**
 
 ### Self-hosting
 
-Crumb is one server program and one SQLite database file. To start Crumb, refer to [Quick start](#quick-start). For the settings, refer to [Configuration](#configuration). For Railway, refer to [DEPLOY.md](./DEPLOY.md).
+Crumb is one server program and one SQLite database file. To start Crumb, refer to [Quick start](#quick-start). For the settings, refer to [Configuration](#configuration). For Fly.io and Railway, refer to [DEPLOY.md](./DEPLOY.md).
 
 ## How it's built
 
@@ -385,7 +385,7 @@ cargo build --release
 APP_PASSWORD=change-me ./target/release/crumb
 ```
 
-See [DEPLOY.md](./DEPLOY.md) for Railway, and [docs/RELEASING.md](./docs/RELEASING.md) for how builds are released (CI, image tags, dev and stable).
+See [DEPLOY.md](./DEPLOY.md) for Fly.io and Railway, and [docs/RELEASING.md](./docs/RELEASING.md) for how builds are released (CI, image tags, dev and stable).
 
 ## Configuration
 
@@ -408,6 +408,7 @@ own. To check a local setup, put your values in a git-ignored `.env.local` and r
 | `OPENAI_APPS_CHALLENGE` | No   | The token OpenAI gives to verify the domain for a ChatGPT plugin, served at `/.well-known/openai-apps-challenge` |
 | `SITE_URL`          | Accounts, hosted | Public URL; the server won't start without it in those modes. On Railway, `RAILWAY_PUBLIC_DOMAIN` is used automatically |
 | `DATABASE_PATH`     | No         | SQLite file. Defaults to the Railway volume, or `.data/recipes.db` locally    |
+| `TRUSTED_PROXY`     | No         | `railway`, `fly` or `none`: the proxy whose forwarded headers (client address, HTTPS) are trusted. Default: detected from the platform's own variables |
 | `ANTHROPIC_API_KEY` | No         | Turns on Wee Chef (reads pasted text, files and photos, writes "Try next" blurbs and ideas) |
 | `OPENAI_API_KEY`    | No         | The same with OpenAI instead                                                  |
 | `DEEPSEEK_API_KEY`  | No         | The same with DeepSeek instead                                                |
