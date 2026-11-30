@@ -5,6 +5,39 @@ use std::path::PathBuf;
 
 use axum::http::HeaderMap;
 
+/// The reverse proxy in front of the server. Its forwarded headers are trusted; without one
+/// they are whatever the client sent, so they are ignored.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Proxy {
+    /// Railway: the client's address is `X-Real-IP`, else the last `X-Forwarded-For` hop.
+    Railway,
+    /// Fly.io: the client's address is `Fly-Client-IP`, else the last `X-Forwarded-For` hop.
+    /// Fly's proxy doesn't set `X-Real-IP`, so one there came from the client and is never read.
+    Fly,
+}
+
+impl Proxy {
+    /// `TRUSTED_PROXY` (`railway`, `fly` or `none`); without it, the platform the server
+    /// runs on, from the variables Railway and Fly set themselves.
+    fn from_env() -> Option<Self> {
+        match env(&["TRUSTED_PROXY"])
+            .map(|p| p.to_ascii_lowercase())
+            .as_deref()
+        {
+            Some("railway") => Some(Self::Railway),
+            Some("fly") => Some(Self::Fly),
+            Some("none") => None,
+            Some(other) => {
+                tracing::warn!("Unknown TRUSTED_PROXY \"{other}\" (use railway, fly or none)");
+                None
+            }
+            None if env(&["RAILWAY_ENVIRONMENT"]).is_some() => Some(Self::Railway),
+            None if env(&["FLY_APP_NAME"]).is_some() => Some(Self::Fly),
+            None => None,
+        }
+    }
+}
+
 /// Which AI API powers Wee Chef (parsing pasted text, Try next blurbs and ideas).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LlmProvider {
@@ -208,9 +241,8 @@ pub struct Config {
     /// domain before a ChatGPT plugin is submitted.
     pub openai_apps_challenge: Option<String>,
     pub railway_domain: Option<String>,
-    /// Behind Railway's proxy (`RAILWAY_ENVIRONMENT` is set): the client's address is
-    /// `X-Real-IP`, else the last `X-Forwarded-For` hop. Otherwise forwarded headers are ignored.
-    pub trust_proxy_headers: bool,
+    /// The proxy whose forwarded headers are trusted (`TRUSTED_PROXY`, else detected).
+    pub proxy: Option<Proxy>,
     pub web_dist: PathBuf,
     /// Where resized recipe photos are kept (`img-cache/` next to the database).
     /// None = resize on every request.
@@ -279,7 +311,7 @@ impl Default for Config {
             site_url: None,
             openai_apps_challenge: None,
             railway_domain: None,
-            trust_proxy_headers: false,
+            proxy: None,
             web_dist: PathBuf::from("web/dist"),
             image_cache: None,
             video: crate::video::VideoTools::default(),
@@ -433,7 +465,7 @@ impl Config {
             site_url: env(&["SITE_URL", "NUXT_PUBLIC_SITE_URL"]),
             openai_apps_challenge: env(&["OPENAI_APPS_CHALLENGE"]),
             railway_domain: env(&["RAILWAY_PUBLIC_DOMAIN"]),
-            trust_proxy_headers: env(&["RAILWAY_ENVIRONMENT"]).is_some(),
+            proxy: Proxy::from_env(),
             web_dist: env(&["WEB_DIST"]).map(PathBuf::from).unwrap_or(d.web_dist),
             image_cache: Some(crate::db::image_cache_dir(&crate::db::database_path())),
             video: crate::video::VideoTools::from_env(),
@@ -489,7 +521,7 @@ impl Config {
                 .map(|v| v.trim().to_string())
                 .filter(|v| !v.is_empty())
         };
-        let forwarded = |name: &str| first(name).filter(|_| self.trust_proxy_headers);
+        let forwarded = |name: &str| first(name).filter(|_| self.proxy.is_some());
         let proto = forwarded("x-forwarded-proto").unwrap_or_else(|| "http".into());
         let host = forwarded("x-forwarded-host")
             .or_else(|| first("host"))

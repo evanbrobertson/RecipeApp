@@ -364,7 +364,7 @@ pub async fn proxy(State(state): State<AppState>, req: Request) -> Response {
     if !stays_in_auth(req.uri().path()) {
         return AppError::not_found("Not found").into_response();
     }
-    let ip = crate::share::client_ip(&req, state.config.trust_proxy_headers);
+    let ip = crate::share::client_ip(&req, state.config.proxy);
     // Password guesses count against the client's address here too, on top of Better Auth's own
     // limit; a successful sign-in clears it
     let sign_in = req.method() == Method::POST && req.uri().path().starts_with("/api/auth/sign-in");

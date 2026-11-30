@@ -129,7 +129,7 @@ pub fn is_logged_in(config: &Config, headers: &HeaderMap) -> bool {
     fresh && bool::from(signature(config, password, issued).ct_eq(&sig))
 }
 
-/// Whether the client reached us over HTTPS (Railway terminates TLS at its proxy).
+/// Whether the client reached us over HTTPS (the platform's proxy terminates TLS).
 pub fn is_https(headers: &HeaderMap) -> bool {
     headers
         .get("x-forwarded-proto")

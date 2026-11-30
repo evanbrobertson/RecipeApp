@@ -116,7 +116,7 @@ pub async fn mcp_origin(State(state): State<AppState>, req: Request, next: Next)
 /// Six months of HTTPS-only, on responses that reached us over HTTPS (behind a proxy we
 /// trust, or at an `https://` `SITE_URL`).
 pub async fn hsts(State(state): State<AppState>, req: Request, next: Next) -> Response {
-    let secure = crate::auth::is_https(req.headers()) && state.config.trust_proxy_headers
+    let secure = crate::auth::is_https(req.headers()) && state.config.proxy.is_some()
         || state
             .config
             .site_url

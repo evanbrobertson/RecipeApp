@@ -1,6 +1,6 @@
 # Releasing
 
-Crumb ships as one Docker image per commit on `master`. The image is built once, tested in the Railway **dev** environment, and then promoted to **stable** (Railway `production`) by retagging it. Nothing is rebuilt on the way, so stable runs the exact bytes you tried in dev.
+Crumb ships as one Docker image per commit on `master`. The image is built once, tested in **dev** (the Fly.io apps `crumb-dev` and `crumb-auth-dev`), and then promoted to **stable** (Railway `production`) by retagging it. Nothing is rebuilt on the way, so stable runs the exact bytes you tried in dev.
 
 ```
 pull request ──► PR workflow: checks (+ Docker build if build inputs changed)
@@ -14,7 +14,7 @@ master push ──► Main workflow
                       sha-abc1234, 3.1.0-main.42      │
                       (web source maps → Sentry)      ▼
                                               deploy-dev: tag :main, Sentry release + dev deploy,
-                                                          railway redeploy (dev)
+                                                          fly deploy --image (dev)
 you test dev, then run Promote (channel: stable)
       ▼
 Promote ──► retag sha-abc1234 as :stable and :3.1.0, tag v3.1.0 + GitHub Release,
@@ -27,7 +27,7 @@ Promote ──► retag sha-abc1234 as :stable and :3.1.0, tag v3.1.0 + GitHub R
 | --- | --- | --- |
 | `.github/workflows/checks.yml` | called by the others | `cargo fmt --check`, clippy `-D warnings`, `cargo test`; web `bun install --frozen-lockfile`, `astro check`, oxlint, build; `site/` build when `site/package.json` exists. The Linux desktop app's clippy and smoke test run in an `archlinux:latest` container, because cxx-qt needs Qt 6.5+ |
 | `.github/workflows/pr.yml` | pull request to `master` | The checks, plus a Docker build (no push) only when `Dockerfile`, `.dockerignore`, `Cargo.toml`/`Cargo.lock`, `web/package.json`/`web/bun.lock` or `web/astro.config.mjs` change. A release build of the server (fat LTO, one codegen unit) takes several minutes, and code-only changes are already covered by the checks and by the master build, so most PRs skip it |
-| `.github/workflows/main.yml` | push to `master` (not docs-only) | Checks and image build in parallel; after both pass, `:main` moves to the new image, Sentry gets the release and a `dev` deploy, and Railway dev redeploys. Separately, a release build of the desktop executable is uploaded as a `crumb-desktop-linux-<version>` workflow artifact (30 days); it does not block the deploy |
+| `.github/workflows/main.yml` | push to `master` (not docs-only) | Checks and image build in parallel; after both pass, `:main` moves to the new image, Sentry gets the release and a `dev` deploy, and the dev apps on Fly.io deploy the new images (auth first). Separately, a release build of the desktop executable is uploaded as a `crumb-desktop-linux-<version>` workflow artifact (30 days); it does not block the deploy |
 | `.github/workflows/extension.yml` | push to `master` changing `extension/` | Releases the browser extension: see [Browser extension](#browser-extension) |
 | `.github/workflows/cli.yml` | push to `master` changing `crates/crumb-cli/`, `crates/crumb-client/`, `scripts/cli/` or the workflow; a `cli-v*` tag; manual | Releases the `crumb` command line: see [CLI](#cli) |
 | `.github/workflows/relay.yml` | push to `master` changing `crates/crumb-relay/`, `crates/crumb-fetch/` or the workflow; a `relay-v*` tag; manual | Releases the relay: see [Relay](#relay) |
@@ -84,10 +84,12 @@ Repository secrets (Settings → Secrets and variables → Actions):
 
 Environment secrets and variables (Settings → Environments). The workflows use GitHub environments `dev`, `stable` and (later) `beta`; GitHub creates them on first use, but create them up front to add the secrets:
 
-| Environment | Secret `RAILWAY_TOKEN` | Variable `RAILWAY_ENVIRONMENT` | Variable `APP_URL` (optional) |
+| Environment | Secrets | Variables | Variable `APP_URL` (optional) |
 | --- | --- | --- | --- |
-| `dev` | Railway project token for the `dev` environment | `dev` (default) | dev URL, shown on the deployment |
-| `stable` | Railway project token for the `production` environment | `production` (default) | the app's URL |
+| `dev` | `FLY_API_TOKEN` and `FLY_AUTH_API_TOKEN`: a Fly deploy token for each app (`fly tokens create deploy -a crumb-dev`, and `-a crumb-auth-dev`) | `FLY_APP` (default `crumb-dev`), `FLY_AUTH_APP` (default `crumb-auth-dev`) | dev URL, shown on the deployment |
+| `stable` | `RAILWAY_TOKEN`: Railway project token for the `production` environment | `RAILWAY_ENVIRONMENT` (default `production`) | the app's URL |
+
+Dev deploys the exact images Main built (`flyctl deploy --image …:sha-<short>`) with `deploy/fly/auth.toml` and `deploy/fly/crumb.toml`; the Fly apps are set up as in [DEPLOY.md](../DEPLOY.md#flyio).
 
 `RAILWAY_SERVICE` (variable, default `RecipeApp`) overrides the service name. The hosted edition's auth service (`auth/`) is built beside it as `ghcr.io/evanbrobertson/recipeapp-auth`, with the same tags, moved and promoted together; set `RAILWAY_AUTH_SERVICE` (variable) to its Railway service name and CI redeploys it before the app. Unset, only the image is built. `GITHUB_TOKEN` pushes images to GHCR; nothing else is needed for that. The Sentry org and project (`team-evan` / `crumb-recipes`) and the image name are set at the top of `main.yml` and `promote.yml`.
 
@@ -102,7 +104,8 @@ gh api -X PUT repos/evanbrobertson/RecipeApp/environments/stable
 
 # Secrets (each command prompts for the value)
 gh secret set SENTRY_AUTH_TOKEN --repo evanbrobertson/RecipeApp
-gh secret set RAILWAY_TOKEN --repo evanbrobertson/RecipeApp --env dev
+fly tokens create deploy -a crumb-dev | gh secret set FLY_API_TOKEN --repo evanbrobertson/RecipeApp --env dev
+fly tokens create deploy -a crumb-auth-dev | gh secret set FLY_AUTH_API_TOKEN --repo evanbrobertson/RecipeApp --env dev
 gh secret set RAILWAY_TOKEN --repo evanbrobertson/RecipeApp --env stable
 gh secret set RELEASE_TOKEN --repo evanbrobertson/RecipeApp   # optional, see above
 
@@ -111,13 +114,13 @@ gh variable set APP_URL --repo evanbrobertson/RecipeApp --env dev --body https:/
 gh variable set APP_URL --repo evanbrobertson/RecipeApp --env stable --body https://<prod-domain>
 ```
 
-After the first Main run, open the `recipeapp` package (github.com/evanbrobertson?tab=packages → recipeapp → Package settings) and check that it is linked to the repository and **public**, so Railway can pull it without credentials. Change it with **Change visibility → Public** if needed.
+After the first Main run, open the `recipeapp` package (github.com/evanbrobertson?tab=packages → recipeapp → Package settings) and check that it is linked to the repository and **public**, so Fly and Railway can pull it without credentials. Change it with **Change visibility → Public** if needed.
 
 For Sentry to list the commits in each release, install the GitHub integration in Sentry (Settings → Integrations → GitHub) and add this repository. Without it, the release is still created and the commit step logs a warning.
 
 ### Railway
 
-Railway project tokens are scoped to one environment. Create one per environment in the dashboard: Project **Recipes** → Settings → Tokens → pick the environment (`dev`, then `production`). Those are the two `RAILWAY_TOKEN` secrets above.
+Railway project tokens are scoped to one environment. Create one per environment in the dashboard: Project **Recipes** → Settings → Tokens → pick the environment (`dev`, then `production`). Only production still runs on Railway, so only its token is used; dev moved to Fly.io, and the dev steps below are kept until production moves too.
 
 Run these once with the Railway CLI (logged in with your account; `railway link --project Recipes` in the repo first, or add `--project <id>` to each command). Do the dev environment first and confirm it works before switching production.
 

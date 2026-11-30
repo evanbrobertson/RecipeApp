@@ -1,6 +1,6 @@
 # Every push to master: run the checks, build the images once (Crumb, and crumb-auth for the
-# hosted edition), push them to GHCR, record the release in Sentry and deploy to the Railway
-# dev environment. Promotion to beta or stable
+# hosted edition), push them to GHCR, record the release in Sentry and deploy them to the dev
+# apps on Fly.io (deploy/fly/). Promotion to beta or stable
 # (promote.yml) retags this same image; nothing is rebuilt. See docs/RELEASING.md.
 name: Main
 
@@ -40,7 +40,7 @@ env:
   AUTH_IMAGE: ghcr.io/evanbrobertson/recipeapp-auth
   SENTRY_ORG: team-evan
   SENTRY_PROJECT: crumb-recipes
-  RAILWAY_CLI: ghcr.io/railwayapp/cli:5.62.1@sha256:e02abb3fd3d568ba2f5b02de069aacd2160ba7d2d876b36e95f64e984fdacbe1
+  FLYCTL_VERSION: 0.5.19
 
 defaults:
   run:
@@ -175,11 +175,11 @@ jobs:
       VERSION: ${{ needs.version.outputs.version }}
       SHORT: ${{ needs.version.outputs.short }}
       SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
-      RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
-      RAILWAY_SERVICE: ${{ vars.RAILWAY_SERVICE || 'RecipeApp' }}
-      # The hosted edition's auth service; unset, it isn't deployed
-      RAILWAY_AUTH_SERVICE: ${{ vars.RAILWAY_AUTH_SERVICE }}
-      RAILWAY_ENVIRONMENT: ${{ vars.RAILWAY_ENVIRONMENT || 'dev' }}
+      # A deploy token for each dev app (fly tokens create deploy -a <app>)
+      FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+      FLY_AUTH_API_TOKEN: ${{ secrets.FLY_AUTH_API_TOKEN }}
+      FLY_APP: ${{ vars.FLY_APP || 'crumb-dev' }}
+      FLY_AUTH_APP: ${{ vars.FLY_AUTH_APP || 'crumb-auth-dev' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -209,18 +209,24 @@ jobs:
           finalize: false
           disable_telemetry: true
 
-      - name: Deploy to Railway
+      - uses: superfly/flyctl-actions/setup-flyctl@fc53c09e1bc3be6f54706524e3b82c4f462f77be # 1.5
+        if: env.FLY_API_TOKEN != ''
+        with:
+          version: ${{ env.FLYCTL_VERSION }}
+
+      - name: Deploy to Fly.io
         run: |
-          if [[ -z $RAILWAY_TOKEN ]]; then
-            echo "::warning::RAILWAY_TOKEN is not set for the dev environment; skipping the deploy"
+          if [[ -z $FLY_API_TOKEN || -z $FLY_AUTH_API_TOKEN ]]; then
+            echo "::warning::FLY_API_TOKEN or FLY_AUTH_API_TOKEN is not set for the dev environment; skipping the deploy"
             exit 0
           fi
-          # The auth service first, so the app never runs against an older one
-          for service in $RAILWAY_AUTH_SERVICE "$RAILWAY_SERVICE"; do
-            docker run --rm -e RAILWAY_TOKEN "$RAILWAY_CLI" railway redeploy --from-source \
-              --service "$service" --environment "$RAILWAY_ENVIRONMENT" --yes
-          done
-          echo "Deployed **$VERSION** to Railway \`$RAILWAY_ENVIRONMENT\`" >> "$GITHUB_STEP_SUMMARY"
+          # The auth service first, so the app never runs against an older one. The images are
+          # the ones built above (their sha tag); nothing is rebuilt.
+          FLY_API_TOKEN=$FLY_AUTH_API_TOKEN flyctl deploy -c deploy/fly/auth.toml -a "$FLY_AUTH_APP" \
+            --image "$AUTH_IMAGE:sha-$SHORT" --ha=false --yes
+          flyctl deploy -c deploy/fly/crumb.toml -a "$FLY_APP" \
+            --image "$IMAGE:sha-$SHORT" --ha=false --yes
+          echo "Deployed **$VERSION** to Fly.io \`$FLY_APP\`" >> "$GITHUB_STEP_SUMMARY"
 
   # The desktop executable rides the same version as the server but ships on its own: it is
   # only built here (nothing is attached to a release yet) and it must never block or change
